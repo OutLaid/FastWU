@@ -1,0 +1,137 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    name: Build Windows x64 Release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run Clippy
+        shell: pwsh
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run tests
+        shell: pwsh
+        run: cargo test
+
+      - name: Build release binary
+        shell: pwsh
+        run: cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: Package Installer, Portable ZIP, and SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $cargoToml = Get-Content "Cargo.toml" -Raw
+          if ($cargoToml -match '(?m)^version\s*=\s*"([^"]+)"') {
+            $pkgVersion = $Matches[1]
+          } else {
+            throw "Could not parse package version from Cargo.toml"
+          }
+
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME) {
+            $env:GITHUB_REF_NAME
+          } else {
+            "v$pkgVersion"
+          }
+
+          $coreVer = ($tag.TrimStart('v', 'V') -split '[-+]')[0]
+          $parts = $coreVer.Split('.')
+          $major = if ($parts.Length -ge 1) { $parts[0] } else { "0" }
+          $minor = if ($parts.Length -ge 2) { $parts[1] } else { "0" }
+          $patch = if ($parts.Length -ge 3) { $parts[2] } else { "0" }
+          $numVer = "$major.$minor.$patch.0"
+
+          $exePath = "target\x86_64-pc-windows-msvc\release\FastWU.exe"
+          if (-not (Test-Path $exePath)) {
+            throw "Release binary not found at $exePath"
+          }
+
+          $distDir = Join-Path $PWD "dist"
+          New-Item -ItemType Directory -Force -Path $distDir | Out-Null
+
+          $isccCmd = Get-Command iscc -ErrorAction SilentlyContinue
+          $isccExe = if ($isccCmd) {
+            $isccCmd.Source
+          } elseif (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") {
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          } else {
+            throw "Inno Setup compiler (iscc) was not found"
+          }
+
+          & $isccExe "/DMyAppVersion=$tag" "/DMyAppNumericVersion=$numVer" "/DMyExePath=..\$exePath" "packaging\FastWU.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC failed with exit code $LASTEXITCODE"
+          }
+
+          $setupExe = Join-Path $distDir "FastWU-$tag-x64-setup.exe"
+          if (-not (Test-Path $setupExe)) {
+            throw "Expected installer was not created: $setupExe"
+          }
+
+          $stageDir = Join-Path $distDir "portable_stage"
+          if (Test-Path $stageDir) {
+            Remove-Item -Path $stageDir -Recurse -Force
+          }
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+
+          Copy-Item -Path $exePath -Destination (Join-Path $stageDir "FastWU.exe") -Force
+          [System.IO.File]::WriteAllBytes((Join-Path $stageDir "portable.flag"), @())
+          Copy-Item -Path "LICENSE" -Destination (Join-Path $stageDir "LICENSE") -Force
+          Copy-Item -Path "README.md" -Destination (Join-Path $stageDir "README.md") -Force
+
+          $portableZip = Join-Path $distDir "FastWU-$tag-x64-portable.zip"
+          if (Test-Path $portableZip) {
+            Remove-Item -Path $portableZip -Force
+          }
+          Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $portableZip -Force
+          Remove-Item -Path $stageDir -Recurse -Force
+
+          $hashes = @(
+            Get-FileHash -Path $setupExe -Algorithm SHA256
+            Get-FileHash -Path $portableZip -Algorithm SHA256
+          ) | ForEach-Object {
+            "$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)"
+          }
+          [System.IO.File]::WriteAllLines((Join-Path $distDir "SHA256SUMS.txt"), $hashes, [System.Text.Encoding]::ASCII)
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: FastWU-windows-x64
+          path: |
+            dist/FastWU-*-x64-setup.exe
+            dist/FastWU-*-x64-portable.zip
+            dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          files: |
+            dist/FastWU-*-x64-setup.exe
+            dist/FastWU-*-x64-portable.zip
+            dist/SHA256SUMS.txt
