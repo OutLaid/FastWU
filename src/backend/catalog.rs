@@ -793,9 +793,6 @@ pub fn select_newer_preview_entries(
 #[derive(Debug, Clone)]
 pub struct PreviewDiscoveryOutcome {
     pub items: Vec<UpdateItem>,
-    pub queries_run: Vec<String>,
-    pub raw_candidates: usize,
-    pub installed_rollup_kb: Option<String>,
 }
 
 /// Queries Microsoft Update Catalog for the latest Cumulative Update Preview matching the
@@ -830,7 +827,6 @@ pub async fn discover_preview_updates(
         }
     }
 
-    let raw_candidates = all_entries.len();
     let selected = select_newer_preview_entries(all_entries, os_info, &installed, existing_kbs);
     let probe_client = downloader::build_download_client(proxy_url).ok();
 
@@ -881,12 +877,7 @@ pub async fn discover_preview_updates(
         }
     }
 
-    Ok(PreviewDiscoveryOutcome {
-        items,
-        queries_run: queries,
-        raw_candidates,
-        installed_rollup_kb: installed.latest_rollup_kb,
-    })
+    Ok(PreviewDiscoveryOutcome { items })
 }
 
 pub fn kb_support_url(kb_id: &str) -> String {

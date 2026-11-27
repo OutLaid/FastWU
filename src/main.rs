@@ -47,31 +47,9 @@ fn parse_ui_audit_dir() -> Option<std::path::PathBuf> {
     None
 }
 
-fn parse_live_audit_dir() -> Option<std::path::PathBuf> {
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        if arg == "--live-audit" {
-            let dir = args
-                .next()
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| std::path::PathBuf::from("target/live_audit"));
-            return Some(dir);
-        }
-        if let Some(rest) = arg.strip_prefix("--live-audit=") {
-            return Some(std::path::PathBuf::from(rest));
-        }
-    }
-    None
-}
-
 fn main() -> eframe::Result<()> {
     let ui_audit_dir = parse_ui_audit_dir();
-    let live_audit_dir = if ui_audit_dir.is_none() {
-        parse_live_audit_dir()
-    } else {
-        None
-    };
-    let is_audit_mode = ui_audit_dir.is_some() || live_audit_dir.is_some();
+    let is_audit_mode = ui_audit_dir.is_some();
     let start_in_background =
         !is_audit_mode && std::env::args().skip(1).any(|arg| arg == "--background");
 
@@ -90,11 +68,10 @@ fn main() -> eframe::Result<()> {
     logger::install_panic_hook();
 
     logger::info(&format!(
-        "FastWU v{} starting (mode={storage_mode}, background={}, ui_audit={}, live_audit={}, data_dir='{}').",
+        "FastWU v{} starting (mode={storage_mode}, background={}, ui_audit={}, data_dir='{}').",
         env!("CARGO_PKG_VERSION"),
         start_in_background,
         ui_audit_dir.is_some(),
-        live_audit_dir.is_some(),
         data_dir.display()
     ));
     if let Some(warning) = config_warning {
@@ -163,11 +140,6 @@ fn main() -> eframe::Result<()> {
                         silent: true,
                     });
                 }
-            } else if live_audit_dir.is_some() {
-                let _ = backend_tx.send(BackendCommand::RunLiveAudit {
-                    cache_dir: config.effective_cache_dir(&data_dir),
-                    proxy_url: config.proxy_url.clone(),
-                });
             }
 
             #[allow(unused_mut)]
@@ -186,9 +158,6 @@ fn main() -> eframe::Result<()> {
             #[cfg(debug_assertions)]
             if let Some(dir) = ui_audit_dir {
                 app.enable_ui_audit(&cc.egui_ctx, dir);
-            }
-            if let Some(dir) = live_audit_dir {
-                app.enable_live_audit(&cc.egui_ctx, dir);
             }
             Ok(Box::new(app))
         }),

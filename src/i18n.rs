@@ -919,12 +919,6 @@ pub enum StatusMessage {
     IsoFileMissing {
         path: String,
     },
-    LiveAuditProgress {
-        step: usize,
-        total: usize,
-        label_en: String,
-        label_ru: String,
-    },
 }
 
 fn format_gib_localized(bytes: u64, lang: Language) -> String {
@@ -1770,25 +1764,6 @@ impl StatusMessage {
             (Self::IsoFileMissing { path }, Language::Ru) => {
                 format!("Выбранный файл ISO не существует: «{path}».")
             }
-
-            (
-                Self::LiveAuditProgress {
-                    step,
-                    total,
-                    label_en,
-                    ..
-                },
-                Language::En,
-            ) => format!("Live audit [{step}/{total}]: {label_en}"),
-            (
-                Self::LiveAuditProgress {
-                    step,
-                    total,
-                    label_ru,
-                    ..
-                },
-                Language::Ru,
-            ) => format!("Живой аудит [{step}/{total}]: {label_ru}"),
         }
     }
 }

@@ -30,9 +30,14 @@ pub const CP_OEMCP: u32 = 1;
 #[cfg_attr(not(test), allow(dead_code))]
 pub const CP_IBM866: u32 = 866;
 
+#[cfg(test)]
 #[link(name = "kernel32")]
 extern "system" {
     fn GetOEMCP() -> u32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
     fn MultiByteToWideChar(
         code_page: u32,
         flags: u32,
@@ -43,6 +48,7 @@ extern "system" {
     ) -> i32;
 }
 
+#[cfg(test)]
 pub fn get_oem_codepage() -> u32 {
     // SAFETY: `GetOEMCP` is a stateless Win32 query taking no pointers.
     unsafe { GetOEMCP() }

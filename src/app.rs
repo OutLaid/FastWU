@@ -1,5 +1,3 @@
-use std::fs::File;
-use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc as std_mpsc, Arc};
@@ -13,7 +11,6 @@ use tray_icon::TrayIcon;
 use crate::backend::downloader::{self, DownloadJobConfig, PendingDownloadPrompt};
 use crate::backend::errors::{self, DecodedError, SuggestedAction};
 use crate::backend::iso::IsoSystemProfile;
-use crate::backend::live_audit::LiveAuditReport;
 use crate::backend::scheduler;
 use crate::backend::system::SystemDiagnostics;
 use crate::backend::updater::ReleaseInfo;
@@ -157,7 +154,6 @@ pub struct FastWuApp {
     app_icon_texture: Option<egui::TextureHandle>,
     #[cfg(debug_assertions)]
     ui_audit: Option<UiAuditState>,
-    live_audit: Option<LiveAuditState>,
     pub backend_tx: mpsc::UnboundedSender<BackendCommand>,
     backend_rx: mpsc::UnboundedReceiver<BackendEvent>,
     _runtime: tokio::runtime::Runtime,
@@ -229,7 +225,6 @@ impl FastWuApp {
             app_icon_texture,
             #[cfg(debug_assertions)]
             ui_audit: None,
-            live_audit: None,
             backend_tx,
             backend_rx,
             _runtime: runtime,
@@ -619,21 +614,6 @@ impl FastWuApp {
                     message,
                 } => {
                     self.status_banner = Some(StatusBanner::from_outcome(tab, is_error, message));
-                }
-                BackendEvent::LiveAuditCompleted(payload) => {
-                    self.os_info = payload.os_info;
-                    self.diagnostics = payload.diagnostics;
-                    self.iso_profile = Some(payload.iso_profile);
-                    self.wu_pause_expiry = payload.wu_pause_expiry;
-                    self.updates = payload.updates;
-                    self.installed_packages = payload.installed_packages;
-                    self.iso_session_blocked_code = payload.iso_blocked_code;
-                    if let Some(live) = self.live_audit.as_mut() {
-                        live.report = Some(payload.report);
-                        live.ready_for_shots = true;
-                        live.settle_frames = 0;
-                        live.requested = false;
-                    }
                 }
             }
         }
@@ -1189,13 +1169,7 @@ impl FastWuApp {
             .is_some_and(|s| s.scroll_to_bottom);
         #[cfg(not(debug_assertions))]
         let ui_scroll_bottom = false;
-        let live_scroll_bottom = self
-            .live_audit
-            .as_ref()
-            .filter(|l| l.ready_for_shots)
-            .and_then(|l| l.shots.get(l.index))
-            .is_some_and(|s| s.scroll_to_bottom);
-        let force_scroll_bottom = ui_scroll_bottom || live_scroll_bottom;
+        let force_scroll_bottom = ui_scroll_bottom;
 
         let frame = egui::Frame::new()
             .fill(p.bg_canvas)
@@ -1221,229 +1195,6 @@ impl FastWuApp {
                 }
             }
         });
-    }
-}
-
-struct LiveAuditShot {
-    filename: &'static str,
-    tab: NavTab,
-    history_sub_tab: HistorySubTab,
-    theme_mode: crate::config::ThemeMode,
-    language: Language,
-    scroll_to_bottom: bool,
-}
-
-struct LiveAuditState {
-    output_dir: PathBuf,
-    shots: Vec<LiveAuditShot>,
-    index: usize,
-    settle_frames: u8,
-    requested: bool,
-    ready_for_shots: bool,
-    report: Option<LiveAuditReport>,
-}
-
-impl FastWuApp {
-    pub fn enable_live_audit(&mut self, ctx: &egui::Context, output_dir: PathBuf) {
-        use crate::config::ThemeMode;
-
-        let _ = std::fs::create_dir_all(&output_dir);
-        self.config.include_defender = true;
-        self.config.include_drivers = true;
-        self.config.include_optional_preview = true;
-
-        let shots = vec![
-            LiveAuditShot {
-                filename: "live_01_updates_dark_ru.png",
-                tab: NavTab::Updates,
-                history_sub_tab: HistorySubTab::Installed,
-                theme_mode: ThemeMode::Dark,
-                language: Language::Ru,
-                scroll_to_bottom: false,
-            },
-            LiveAuditShot {
-                filename: "live_02_updates_light_en.png",
-                tab: NavTab::Updates,
-                history_sub_tab: HistorySubTab::Installed,
-                theme_mode: ThemeMode::Light,
-                language: Language::En,
-                scroll_to_bottom: false,
-            },
-            LiveAuditShot {
-                filename: "live_03_iso_dark_ru.png",
-                tab: NavTab::IsoRecovery,
-                history_sub_tab: HistorySubTab::Installed,
-                theme_mode: ThemeMode::Dark,
-                language: Language::Ru,
-                scroll_to_bottom: false,
-            },
-            LiveAuditShot {
-                filename: "live_04_history_dark_ru.png",
-                tab: NavTab::History,
-                history_sub_tab: HistorySubTab::Installed,
-                theme_mode: ThemeMode::Dark,
-                language: Language::Ru,
-                scroll_to_bottom: false,
-            },
-            LiveAuditShot {
-                filename: "live_05_maintenance_dark_ru.png",
-                tab: NavTab::Maintenance,
-                history_sub_tab: HistorySubTab::Installed,
-                theme_mode: ThemeMode::Dark,
-                language: Language::Ru,
-                scroll_to_bottom: false,
-            },
-            LiveAuditShot {
-                filename: "live_06_settings_light_ru.png",
-                tab: NavTab::Settings,
-                history_sub_tab: HistorySubTab::Installed,
-                theme_mode: ThemeMode::Light,
-                language: Language::Ru,
-                scroll_to_bottom: true,
-            },
-        ];
-
-        self.live_audit = Some(LiveAuditState {
-            output_dir,
-            shots,
-            index: 0,
-            settle_frames: 0,
-            requested: false,
-            ready_for_shots: false,
-            report: None,
-        });
-        ctx.request_repaint();
-    }
-
-    fn apply_current_live_shot(&mut self, ctx: &egui::Context) {
-        let Some(live) = self.live_audit.as_ref() else {
-            return;
-        };
-        let Some(shot) = live.shots.get(live.index) else {
-            return;
-        };
-        self.active_tab = shot.tab;
-        self.history_sub_tab = shot.history_sub_tab;
-        self.config.theme = shot.theme_mode;
-        self.config.language = shot.language;
-        self.reboot_banner_dismissed = false;
-        theme::apply_theme(ctx, shot.theme_mode);
-        ctx.request_repaint();
-    }
-
-    fn step_live_audit(&mut self, ctx: &egui::Context) {
-        let Some(ready) = self.live_audit.as_ref().map(|l| l.ready_for_shots) else {
-            return;
-        };
-        if !ready {
-            return;
-        }
-
-        let screenshots: Vec<Arc<egui::ColorImage>> = ctx.input(|i| {
-            i.events
-                .iter()
-                .filter_map(|e| match e {
-                    egui::Event::Screenshot { image, .. } => Some(Arc::clone(image)),
-                    _ => None,
-                })
-                .collect()
-        });
-
-        let mut apply_first_or_next = false;
-        let mut request_shot = false;
-        let mut finalize_report = false;
-
-        if let Some(live) = self.live_audit.as_mut() {
-            if live.index == 0 && live.settle_frames == 0 && !live.requested {
-                apply_first_or_next = true;
-            }
-            if live.index >= live.shots.len() {
-                finalize_report = true;
-            } else if live.requested {
-                if let Some(img) = screenshots.last() {
-                    let shot = &live.shots[live.index];
-                    let out_path = live.output_dir.join(shot.filename);
-                    let rgba: Vec<u8> = img
-                        .pixels
-                        .iter()
-                        .flat_map(|c| c.to_srgba_unmultiplied())
-                        .collect();
-                    if let Err(err) = image::save_buffer_with_format(
-                        &out_path,
-                        &rgba,
-                        img.width() as u32,
-                        img.height() as u32,
-                        image::ColorType::Rgba8,
-                        image::ImageFormat::Png,
-                    ) {
-                        logger::error(&format!(
-                            "Live audit failed writing '{}': {err}",
-                            out_path.display()
-                        ));
-                    } else {
-                        logger::info(&format!("Live audit captured '{}'.", out_path.display()));
-                        if let Some(rep) = live.report.as_mut() {
-                            rep.screenshots_captured.push(shot.filename.to_string());
-                        }
-                    }
-                    live.index += 1;
-                    live.settle_frames = 0;
-                    live.requested = false;
-                    if live.index >= live.shots.len() {
-                        finalize_report = true;
-                    } else {
-                        apply_first_or_next = true;
-                    }
-                } else {
-                    ctx.request_repaint();
-                }
-            } else if live.settle_frames < 6 {
-                live.settle_frames += 1;
-                ctx.request_repaint();
-            } else {
-                live.requested = true;
-                request_shot = true;
-            }
-        }
-
-        if apply_first_or_next {
-            self.apply_current_live_shot(ctx);
-        }
-        if request_shot {
-            ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::UserData::default()));
-            ctx.request_repaint();
-        }
-        if finalize_report {
-            if let Some(live) = self.live_audit.as_ref() {
-                if let Some(rep) = &live.report {
-                    let report_path = live.output_dir.join("audit_report.json");
-                    match serde_json::to_string_pretty(rep) {
-                        Ok(json) => match File::create(&report_path) {
-                            Ok(mut f) => {
-                                let _ = f.write_all(json.as_bytes());
-                                let _ = f.sync_all();
-                                logger::info(&format!(
-                                    "Live audit report written to '{}'.",
-                                    report_path.display()
-                                ));
-                            }
-                            Err(err) => {
-                                logger::error(&format!(
-                                    "Failed creating '{}': {err}",
-                                    report_path.display()
-                                ));
-                            }
-                        },
-                        Err(err) => {
-                            logger::error(&format!("Failed serializing live audit JSON: {err}"));
-                        }
-                    }
-                }
-            }
-            self.config_dirty = false;
-            let _ = self.backend_tx.send(BackendCommand::Shutdown);
-            ctx.send_viewport_cmd(ViewportCommand::Close);
-        }
     }
 }
 
@@ -1882,17 +1633,12 @@ impl eframe::App for FastWuApp {
         let ui_audit_active = self.ui_audit.is_some();
         #[cfg(not(debug_assertions))]
         let ui_audit_active = false;
-        let live_audit_active = self.live_audit.is_some();
 
         if !ui_audit_active {
-            if !live_audit_active {
-                self.process_tray_events(ctx);
-            }
+            self.process_tray_events(ctx);
             self.process_backend_events();
             self.handle_close_request(ctx);
-            if !live_audit_active {
-                self.maybe_trigger_background_check(ctx);
-            }
+            self.maybe_trigger_background_check(ctx);
         }
 
         self.render_nav_rail(ctx);
@@ -1909,11 +1655,8 @@ impl eframe::App for FastWuApp {
         if ui_audit_active {
             self.step_ui_audit(ctx);
         }
-        if live_audit_active {
-            self.step_live_audit(ctx);
-        }
 
-        if !ui_audit_active && !live_audit_active {
+        if !ui_audit_active {
             self.persist_dirty_config();
         }
     }

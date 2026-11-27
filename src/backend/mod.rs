@@ -3,7 +3,6 @@ pub mod downloader;
 pub mod errors;
 pub mod installer;
 pub mod iso;
-pub mod live_audit;
 pub mod maintenance;
 pub mod scheduler;
 pub mod system;
@@ -453,10 +452,6 @@ pub enum BackendCommand {
         proxy_url: String,
         silent: bool,
     },
-    RunLiveAudit {
-        cache_dir: PathBuf,
-        proxy_url: String,
-    },
     Shutdown,
 }
 
@@ -533,7 +528,6 @@ pub enum BackendEvent {
         is_error: bool,
         message: StatusMessage,
     },
-    LiveAuditCompleted(Box<live_audit::LiveAuditPayload>),
 }
 
 /// Spawns the asynchronous backend worker loop on the shared Tokio multi-threaded runtime.
@@ -2332,37 +2326,6 @@ pub fn spawn_backend_worker(
                         };
                         let _ = evt_tx.send(event);
                         ctx.request_repaint();
-                    });
-                }
-                BackendCommand::RunLiveAudit {
-                    cache_dir,
-                    proxy_url,
-                } => {
-                    let evt_tx_c = evt_tx.clone();
-                    let ctx_c = ctx.clone();
-                    tokio::spawn(async move {
-                        let send_evt = |evt: BackendEvent| {
-                            let _ = evt_tx_c.send(evt);
-                            ctx_c.request_repaint();
-                        };
-
-                        let payload = live_audit::run_live_audit_checks(
-                            &cache_dir,
-                            &proxy_url,
-                            |msg| {
-                                send_evt(BackendEvent::OperationUpdated(OperationProgress::status(
-                                    OperationKind::ScanningUpdates,
-                                    msg,
-                                )));
-                            },
-                        )
-                        .await;
-                        send_evt(BackendEvent::LiveAuditCompleted(Box::new(payload)));
-                        send_evt(BackendEvent::OperationFinished {
-                            tab: None,
-                            ok: true,
-                            message: StatusMessage::Empty,
-                        });
                     });
                 }
                 BackendCommand::Shutdown => {
