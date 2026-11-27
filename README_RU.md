@@ -13,6 +13,7 @@
 [![Release](https://img.shields.io/github/v/release/OutLaid/FastWU?include_prereleases&style=flat-square)](https://github.com/OutLaid/FastWU/releases)
 [![License: GPL-3.0](https://img.shields.io/github/license/OutLaid/FastWU?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4?style=flat-square)](https://github.com/OutLaid/FastWU/releases)
+[![Sponsor](https://img.shields.io/badge/sponsor-GitHub-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/OutLaid)
 
 </div>
 
@@ -89,7 +90,6 @@ FastWU — лёгкая утилита для управления обновл�
 Требуется [Rust toolchain](https://rustup.rs/) (`stable-x86_64-pc-windows-msvc`) и Visual Studio Build Tools / Windows SDK:
 
 ```powershell
-cargo clippy --all-targets -- -D warnings
 cargo build --release
 ```
 
